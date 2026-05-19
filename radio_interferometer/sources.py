@@ -24,6 +24,7 @@ class ObservationConfig:
     observer_lon_deg: float
     bandwidth_mhz: float
     bins: int
+    gui_update_ms: float = 10.0
     averaging_blocks: int = 32
     spectrum_smoothing_bins: int = 1
     baseline_east_m: float = 10.0
@@ -32,7 +33,6 @@ class ObservationConfig:
     b210_gain_db: float = 35.0
     b210_read_timeout_ms: int = 1000
     b210_stream_chunk_samples: int = 262144
-    b210_queue_blocks: int = 32
     b210_process_blocks_per_update: int = 8
     b210_device_args: str = ""
 
@@ -132,7 +132,6 @@ class B210SoapySource(SampleSource):
         self._stream_error: Exception | None = None
         self._overflow_count = 0
         self._timeout_count = 0
-        self._dropped_count = 0
         self._read_count = 0
         self._chunk_count = 0
         self._pending_a = np.empty(0, dtype=np.complex64)
@@ -206,7 +205,6 @@ class B210SoapySource(SampleSource):
         self._stream_error = None
         self._overflow_count = 0
         self._timeout_count = 0
-        self._dropped_count = 0
         self._read_count = 0
         self._chunk_count = 0
         self._pending_a = np.empty(0, dtype=np.complex64)
@@ -311,13 +309,9 @@ class B210SoapySource(SampleSource):
             "queued": queued,
             "overflows": self._overflow_count,
             "timeouts": self._timeout_count,
-            "dropped": self._dropped_count,
             "reads": self._read_count,
             "chunks": self._chunk_count,
         }
-
-    def _max_queued_blocks(self) -> int:
-        return max(1, self.config.b210_queue_blocks)
 
     def _stream_worker(self) -> None:
         try:
@@ -372,20 +366,8 @@ class B210SoapySource(SampleSource):
             return
 
         used_samples = complete_blocks * block_size
-        max_queued_blocks = self._max_queued_blocks()
         with self._queue_lock:
-            free_blocks = max_queued_blocks - len(self._queued_blocks)
-            if free_blocks <= 0:
-                self._dropped_count += complete_blocks
-                self._pending_a = antenna_a[used_samples:].copy()
-                self._pending_b = antenna_b[used_samples:].copy()
-                return
-
-            blocks_to_queue = min(complete_blocks, free_blocks)
-            first_block = complete_blocks - blocks_to_queue
-            self._dropped_count += complete_blocks - blocks_to_queue
-
-            for block_index in range(first_block, complete_blocks):
+            for block_index in range(complete_blocks):
                 start = block_index * block_size
                 stop = start + block_size
                 self._queued_blocks.append(

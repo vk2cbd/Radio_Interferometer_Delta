@@ -18,9 +18,6 @@ from .sources import (
     SimulatedInterferometerSource,
 )
 
-BACKEND_RESULT_INTERVAL_S = 0.08
-
-
 @dataclass
 class BackendUpdate:
     """Reduced backend update sent from the worker process to the GUI."""
@@ -36,7 +33,7 @@ class CorrelatorBackendProcess:
         self.config = config
         self.source_mode = source_mode
         context = get_context("spawn")
-        self._result_queue: Queue = context.Queue(maxsize=2)
+        self._result_queue: Queue = context.Queue()
         self._command_queue: Queue = context.Queue(maxsize=8)
         self._stop_event: Event = context.Event()
         self._process = context.Process(
@@ -117,7 +114,6 @@ def backend_worker(
     correlator: FXCorrelator | None = None
     overflow_count = 0
     processed_count = 0
-    dropped_results = 0
     last_emit = 0.0
 
     try:
@@ -148,20 +144,19 @@ def backend_worker(
                 processed_count += 1
 
             now = monotonic()
-            if result is not None and now - last_emit >= BACKEND_RESULT_INTERVAL_S:
+            if result is not None and now - last_emit >= config.gui_update_ms / 1000.0:
                 status = build_status(
                     source,
                     correlator,
                     processed_count,
                     overflow_count,
-                    dropped_results,
                 )
-                dropped_results += put_latest_result(result_queue, BackendUpdate(result, status))
+                put_result(result_queue, BackendUpdate(result, status))
                 last_emit = now
     except StopBackend:
         pass
     except Exception as exc:
-        put_latest_result(
+        put_result(
             result_queue,
             BackendUpdate(
                 None,
@@ -244,7 +239,7 @@ def make_correlator(config: ObservationConfig) -> FXCorrelator:
 def calculate_blocks_per_cycle(config: ObservationConfig, source_mode: str) -> int:
     if source_mode != "B210 / SoapySDR":
         return 1
-    samples_per_update = config.sample_rate_hz * BACKEND_RESULT_INTERVAL_S
+    samples_per_update = config.sample_rate_hz * (config.gui_update_ms / 1000.0)
     blocks = ceil(samples_per_update / config.bins)
     return max(1, min(config.b210_process_blocks_per_update, blocks))
 
@@ -254,7 +249,6 @@ def build_status(
     correlator: FXCorrelator,
     processed_count: int,
     overflow_count: int,
-    dropped_results: int,
 ) -> dict[str, Any]:
     status = source.status_snapshot()
     status.update(
@@ -262,24 +256,13 @@ def build_status(
             "processed": processed_count,
             "overflows": status.get("overflows", 0) + overflow_count,
             "averaging_fill": correlator.averaging_fill_fraction,
-            "dropped_results": dropped_results,
         }
     )
     return status
 
 
-def put_latest_result(result_queue: Queue, update: BackendUpdate) -> int:
-    dropped = 0
-    while True:
-        try:
-            result_queue.put_nowait(update)
-            return dropped
-        except Full:
-            try:
-                result_queue.get_nowait()
-                dropped += 1
-            except Empty:
-                return dropped
+def put_result(result_queue: Queue, update: BackendUpdate) -> None:
+    result_queue.put(update)
 
 
 def requires_correlator_rebuild(old: ObservationConfig, new: ObservationConfig) -> bool:
@@ -302,5 +285,4 @@ def requires_source_restart(
         or old.bandwidth_mhz != new.bandwidth_mhz
         or old.bins != new.bins
         or old.b210_stream_chunk_samples != new.b210_stream_chunk_samples
-        or old.b210_queue_blocks != new.b210_queue_blocks
     )

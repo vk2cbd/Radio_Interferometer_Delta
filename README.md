@@ -13,8 +13,8 @@ included as a starting point for UHD/SoapySDR integration.
 
 The Delta build separates the realtime backend from the GUI. The backend runs
 in its own process and owns SDR streaming, FFT/correlation, and averaging. The
-Tkinter GUI receives reduced plot products through a bounded queue, so stale
-display updates can be dropped without directly interrupting raw B210 reads.
+Tkinter GUI receives reduced plot products from that backend instead of raw
+sample blocks.
 
 ## Ubuntu Setup
 
@@ -70,6 +70,8 @@ baseline for future changes and should be pushed to `vk2cbd/test` on GitHub.
 - Observer latitude and longitude in decimal degrees.
 - Bandwidth in MHz.
 - Number of FX frequency bins.
+- GUI update period in milliseconds, valid from 1 to 1000 ms and defaulting to
+  10 ms.
 - Cross-correlation smoothing blocks for reducing noise in the correlation plot.
 - Spectrum and phase plot visibility controls. Spectrum is on by default; phase
   is off by default.
@@ -85,11 +87,8 @@ baseline for future changes and should be pushed to `vk2cbd/test` on GitHub.
   so plotting and FFT work do not directly interrupt SDR reads.
 - Configurable B210 stream chunk samples so hardware `readStream()` transfers
   can be larger than the FX block size.
-- B210 stream-first backpressure controls: queued FFT blocks and FFT
-  blocks/update limit Python processing so the app can drop display data before
-  the hardware stream is starved.
-- B210 plot redraw throttling while cross-correlation averaging is refilling,
-  reducing GUI load during the noisiest settling period.
+- B210 stream-first control for FFT blocks/update so the user can tune how much
+  backend correlation work is attempted per GUI update.
 - Process-isolated streaming/correlation backend. The GUI no longer performs
   raw B210 reads or FFT correlation in the Tkinter event loop.
 - Baseline east/north/up in meters for geometric phase simulation.

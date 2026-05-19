@@ -1,5 +1,15 @@
 # Version History
 
+## 0.3.1-delta - GUI Refresh Control
+
+- Added `GUI update (ms)` as a committed GUI field with valid values from
+  `1` to `1000`, defaulting to `10`.
+- The backend now uses the committed GUI update period as its reduced-result
+  cadence and to size the number of FFT blocks considered per update.
+- Removed dropped/stale plot counters from runtime status.
+- Removed the bounded B210 FFT-block queue limit so B210 blocks are no longer
+  discarded by that queue policy.
+
 ## 0.3.0-delta - Process-Isolated Correlator Backend
 
 - Moved SDR streaming, sample reading, FFT correlation, and averaging into a

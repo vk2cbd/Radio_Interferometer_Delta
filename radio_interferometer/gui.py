@@ -20,8 +20,7 @@ from .correlator import (
 )
 from .sources import ObservationConfig
 
-GUI_REFRESH_MS = 80
-AVERAGING_DRAW_REFRESH_MS = 500
+DEFAULT_GUI_REFRESH_MS = 10
 SETTINGS_PATH = Path.home() / ".radio_interferometer_delta_settings.json"
 
 FIELD_DEFAULTS = [
@@ -33,6 +32,7 @@ FIELD_DEFAULTS = [
     ("observer_lon_deg", "Observer lon (deg)", "151.2093"),
     ("bandwidth_mhz", "Bandwidth (MHz)", "30.72"),
     ("bins", "FX bins", "2048"),
+    ("gui_update_ms", "GUI update (ms)", "10"),
     ("averaging_blocks", "X-corr smoothing blocks", "8196"),
     ("spectrum_smoothing_bins", "Spectrum smoothing bins", "1"),
     ("baseline_east_m", "Baseline east (m)", "6.0"),
@@ -41,7 +41,6 @@ FIELD_DEFAULTS = [
     ("b210_gain_db", "B210 gain (dB)", "70.0"),
     ("b210_read_timeout_ms", "B210 read timeout (ms)", "1000"),
     ("b210_stream_chunk_samples", "B210 stream chunk samples", "262144"),
-    ("b210_queue_blocks", "B210 queued FFT blocks", "32"),
     ("b210_process_blocks_per_update", "B210 FFT blocks/update", "8"),
     ("b210_device_args", "B210 device args", "num_recv_frames=256"),
 ]
@@ -379,7 +378,7 @@ class InterferometryApp(tk.Tk):
 
         try:
             if not self._apply_runtime_config_if_needed():
-                self.after(GUI_REFRESH_MS, self._update_loop)
+                self.after(self._gui_update_ms(), self._update_loop)
                 return
 
             if not self._backend.is_alive():
@@ -402,7 +401,7 @@ class InterferometryApp(tk.Tk):
             messagebox.showerror("Runtime error", str(exc))
             return
 
-        self.after(GUI_REFRESH_MS, self._update_loop)
+        self.after(self._gui_update_ms(), self._update_loop)
 
     def _draw_result(self, result) -> None:
         config = self._latest_config
@@ -475,11 +474,11 @@ class InterferometryApp(tk.Tk):
                 values[key] = raw
             elif key in {
                 "bins",
+                "gui_update_ms",
                 "averaging_blocks",
                 "spectrum_smoothing_bins",
                 "b210_read_timeout_ms",
                 "b210_stream_chunk_samples",
-                "b210_queue_blocks",
                 "b210_process_blocks_per_update",
             }:
                 values[key] = int(raw)
@@ -492,6 +491,8 @@ class InterferometryApp(tk.Tk):
             raise ValueError("FX bins must be at least 8.")
         if values["bins"] & (values["bins"] - 1):
             raise ValueError("FX bins should be a power of two for realtime FFT performance.")
+        if not 1 <= values["gui_update_ms"] <= 1000:
+            raise ValueError("GUI update must be between 1 and 1000 ms.")
         if values["averaging_blocks"] < 1:
             raise ValueError("Averaging blocks must be at least 1.")
         if values["spectrum_smoothing_bins"] < 1:
@@ -504,8 +505,6 @@ class InterferometryApp(tk.Tk):
             raise ValueError("B210 read timeout must be at least 100 ms.")
         if values["b210_stream_chunk_samples"] < 1024:
             raise ValueError("B210 stream chunk samples must be at least 1024.")
-        if values["b210_queue_blocks"] < 1:
-            raise ValueError("B210 queued FFT blocks must be at least 1.")
         if values["b210_process_blocks_per_update"] < 1:
             raise ValueError("B210 FFT blocks/update must be at least 1.")
         if values["b210_gain_db"] < 0:
@@ -515,16 +514,16 @@ class InterferometryApp(tk.Tk):
 
     def _should_draw_result(self) -> bool:
         now = monotonic()
-        draw_interval = GUI_REFRESH_MS / 1000.0
-        if (
-            self.source_mode.get() == "B210 / SoapySDR"
-            and float(self._latest_backend_status.get("averaging_fill", 1.0)) < 1.0
-        ):
-            draw_interval = AVERAGING_DRAW_REFRESH_MS / 1000.0
+        draw_interval = self._gui_update_ms() / 1000.0
         if self._last_draw_time and now - self._last_draw_time < draw_interval:
             return False
         self._last_draw_time = now
         return True
+
+    def _gui_update_ms(self) -> int:
+        if self._latest_config is None:
+            return DEFAULT_GUI_REFRESH_MS
+        return int(round(self._latest_config.gui_update_ms))
 
     def _format_averaging_status(self) -> str:
         fill_fraction = float(self._latest_backend_status.get("averaging_fill", 1.0))
@@ -710,17 +709,12 @@ def format_backend_status(status: dict[str, object]) -> str:
     if not status:
         return ""
     if "queued" not in status and "chunks" not in status:
-        return (
-            f"processed {status.get('processed', 0)}, "
-            f"stale plots {status.get('dropped_results', 0)}"
-        )
+        return f"processed {status.get('processed', 0)}"
     return (
         f"B210 queue {status.get('queued', 0)}, "
         f"chunks {status.get('chunks', 0)}, "
-        f"dropped {status.get('dropped', 0)}, "
         f"FFT blocks {status.get('reads', 0)}, "
         f"processed {status.get('processed', 0)}, "
-        f"stale plots {status.get('dropped_results', 0)}, "
         f"overflows {status.get('overflows', 0)}, "
         f"timeouts {status.get('timeouts', 0)}"
     )
